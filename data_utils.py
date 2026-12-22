@@ -830,9 +830,20 @@ def parse_PDB(
     S = np.array([restype_STRtoINT[AA] for AA in list(S)], np.int32)
     X = np.concatenate([N[:, None], CA[:, None], C[:, None], O[:, None]], 1)
 
+    # A standard ATOM residue can lack CA and thus fail ProDy's protein flag.
+    # Keep its atoms for output, but do not treat them as ligand context.
+    context_atoms = other_atoms
+    filtered_standard = False
+    if other_atoms is not None:
+        hetatm = other_atoms.getFlags("hetatm")
+        if hetatm is not None:
+            standard_atom = (~hetatm) & np.isin(other_atoms.getResnames(), list(restype_3to1))
+            filtered_standard = bool(np.any(standard_atom))
+            keep = ~standard_atom
+            context_atoms = other_atoms[keep] if np.any(keep) else None
     try:
-        Y = np.array(other_atoms.getCoords(), dtype=np.float32)
-        Y_t = list(other_atoms.getElements())
+        Y = np.array(context_atoms.getCoords(), dtype=np.float32)
+        Y_t = list(context_atoms.getElements())
         Y_t = np.array(
             [
                 element_dict[y_t.upper()] if y_t.upper() in element_list else 0
@@ -845,6 +856,12 @@ def parse_PDB(
         Y = Y[Y_m, :]
         Y_t = Y_t[Y_m]
         Y_m = Y_m[Y_m]
+        # Filtering can expose an existing empty-typed-context edge case.
+        # Keep the existing masked placeholder in this newly empty case.
+        if filtered_standard and not len(Y):
+            Y = np.zeros([1, 3], np.float32)
+            Y_t = np.zeros([1], np.int32)
+            Y_m = np.zeros([1], np.int32)
     except:
         Y = np.zeros([1, 3], np.float32)
         Y_t = np.zeros([1], np.int32)
