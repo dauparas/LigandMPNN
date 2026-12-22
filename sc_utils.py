@@ -120,6 +120,12 @@ def pack_side_chains(
             torch.tensor(restype_atom14_rigid_group_positions, device=device),
         )
         xyz14_noised = xyz14_noised * feature_dict["X_m"][:, :, :, None]
+        if torsion_dict["fixed_rows"] is not None:
+            xyz14_noised = torch.where(
+                torsion_dict["fixed_rows"][:, :, None, None],
+                torsion_dict["fixed_xyz14"],
+                xyz14_noised,
+            )
         feature_dict["X"] = xyz14_noised
         S_af2 = torsion_dict["S_af2"]
 
@@ -178,10 +184,11 @@ def make_torsion_features(feature_dict, repack_everything=True):
 
     if not repack_everything:
         xyz37_true = feature_dict["xyz_37"]
+        xyz37_observed = feature_dict["xyz_37_m"]
         temp_dict_true = {
             "aatype": S_af2,
             "all_atom_positions": xyz37_true,
-            "all_atom_mask": masks14_37["atom37_atom_exists"],
+            "all_atom_mask": masks14_37["atom37_atom_exists"] * xyz37_observed,
         }
         torsion_dict_true = atom37_to_torsion_angles("")(temp_dict_true)
         torsions_true = torch.clone(torsion_dict_true["torsion_angles_sin_cos"])[
@@ -219,7 +226,24 @@ def make_torsion_features(feature_dict, repack_everything=True):
     )
 
     xyz14_m = masks14_37["atom14_atom_exists"] * mask[:, :, None]
+    fixed_rows = fixed_xyz14 = None
+    if not repack_everything:
+        fixed_rows = (feature_dict["chain_mask"] == 0) & (mask != 0)
+        atom14_to37 = masks14_37["residx_atom14_to_atom37"].long()
+        unknown = S_af2 == 20
+        unknown_map = torch.zeros_like(atom14_to37)
+        unknown_map[:, :, :4] = torch.tensor([0, 1, 2, 4], device=device)
+        atom14_to37 = torch.where(unknown[:, :, None], unknown_map, atom14_to37)
+        exists14 = masks14_37["atom14_atom_exists"].clone()
+        exists14[:, :, :4] = torch.where(unknown[:, :, None], 1, exists14[:, :, :4])
+        fixed_mask14 = torch.gather(xyz37_observed, 2, atom14_to37) * exists14
+        fixed_xyz14 = torch.gather(
+            xyz37_true, 2, atom14_to37[:, :, :, None].expand(-1, -1, -1, 3)
+        ) * fixed_mask14[:, :, :, None]
+        xyz14_m = torch.where(fixed_rows[:, :, None], fixed_mask14, xyz14_m)
     xyz14_noised = xyz14_noised * xyz14_m[:, :, :, None]
+    if fixed_rows is not None:
+        xyz14_noised = torch.where(fixed_rows[:, :, None, None], fixed_xyz14, xyz14_noised)
     torsion_dict["xyz14_m"] = xyz14_m
     torsion_dict["xyz14_noised"] = xyz14_noised
     torsion_dict["mask_for_loss"] = mask
@@ -228,6 +252,8 @@ def make_torsion_features(feature_dict, repack_everything=True):
     torsion_dict["mask_fix_sc"] = mask_fix_sc
     torsion_dict["torsions_true"] = torsions_true
     torsion_dict["S_af2"] = S_af2
+    torsion_dict["fixed_rows"] = fixed_rows
+    torsion_dict["fixed_xyz14"] = fixed_xyz14
     return torsion_dict
 
 

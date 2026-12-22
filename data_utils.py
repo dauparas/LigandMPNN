@@ -244,6 +244,8 @@ def write_full_PDB(
     other_atoms=None,
     icodes=None,
     force_hetatm=False,
+    source_protein_atoms=None,
+    fixed_rows=None,
 ):
     """
     save_path : path where the PDB will be written to
@@ -470,6 +472,55 @@ def write_full_PDB(
     protein.setChids(chain_id_list)
     protein.setIcodes(icodes_list)
 
+    legacy_protein = None
+    if source_protein_atoms is not None:
+        if fixed_rows is None or len(fixed_rows) != len(S_str):
+            raise ValueError("fixed_rows must align with the protein sequence")
+        if np.any(fixed_rows):
+            legacy_protein = protein
+            row_keys = [(str(chain_letters[i]), int(R_idx[i]), str(icodes[i]).strip())
+                        for i in range(len(S_str))]
+            if len(set(row_keys)) != len(row_keys):
+                raise ValueError("protein model rows have duplicate residue identifiers")
+            source_keys = list(zip(source_protein_atoms.getChids(), source_protein_atoms.getResnums(),
+                                   source_protein_atoms.getIcodes()))
+            source_keys = [(str(c), int(n), str(code).strip()) for c, n, code in source_keys]
+            generated_keys = list(zip(protein.getChids(), protein.getResnums(), protein.getIcodes()))
+            generated_keys = [(str(c), int(n), str(code).strip()) for c, n, code in generated_keys]
+            source_indices, generated_indices = {}, {}
+            for index, key in enumerate(source_keys):
+                source_indices.setdefault(key, []).append(index)
+            for index, key in enumerate(generated_keys):
+                generated_indices.setdefault(key, []).append(index)
+            ordered_indices = []
+            generated_count = protein.numAtoms()
+            for i, key in enumerate(row_keys):
+                indices_by_row = source_indices if fixed_rows[i] else generated_indices
+                indices = indices_by_row.get(key, [])
+                if fixed_rows[i] and not indices:
+                    raise ValueError(f"fixed residue {key} has no source atoms")
+                offset = generated_count if fixed_rows[i] else 0
+                ordered_indices.extend(index + offset for index in indices)
+            if not ordered_indices:
+                raise ValueError("no protein atoms available for output")
+            combined = protein + source_protein_atoms
+            ordered_indices = np.asarray(ordered_indices, dtype=np.int64)
+            protein = prody.AtomGroup()
+            for getter, setter in (
+                ("getCoords", "setCoords"), ("getBetas", "setBetas"),
+                ("getNames", "setNames"), ("getResnames", "setResnames"),
+                ("getElements", "setElements"), ("getOccupancies", "setOccupancies"),
+                ("getResnums", "setResnums"), ("getChids", "setChids"),
+                ("getIcodes", "setIcodes"), ("getAltlocs", "setAltlocs"),
+                ("getSegnames", "setSegnames"),
+            ):
+                values = getattr(combined, getter)()
+                if values is not None:
+                    getattr(protein, setter)(values[ordered_indices])
+            hetatm = combined.getFlags("hetatm")
+            if hetatm is not None:
+                protein.setFlags("hetatm", hetatm[ordered_indices])
+
     if other_atoms:
         other_atoms_g = prody.AtomGroup()
         other_atoms_g.setCoords(other_atoms.getCoords())
@@ -481,6 +532,13 @@ def write_full_PDB(
         other_atoms_g.setChids(other_atoms.getChids())
         if force_hetatm:
             other_atoms_g.setFlags("hetatm", other_atoms.getFlags("hetatm"))
+        if legacy_protein is not None:
+            legacy_output = legacy_protein + other_atoms_g
+            legacy_flags = legacy_output.getFlags("hetatm")
+            if legacy_flags is None:
+                legacy_flags = legacy_output.getFlags("hetero")
+            if legacy_flags is not None:
+                other_atoms_g.setFlags("hetatm", legacy_flags[-other_atoms_g.numAtoms():])
         writePDB(save_path, protein + other_atoms_g)
     else:
         writePDB(save_path, protein)
@@ -516,7 +574,8 @@ def parse_PDB(
     device: str = "cpu",
     chains: list = [],
     parse_all_atoms: bool = False,
-    parse_atoms_with_zero_occupancy: bool = False
+    parse_atoms_with_zero_occupancy: bool = False,
+    capture_fixed_source: bool = False,
 ):
     """
     input_path : path for the input PDB
@@ -785,6 +844,7 @@ def parse_PDB(
         atoms = atoms.select(str_out[1:-3])
 
     protein_atoms = atoms.select("protein")
+    source_protein_atoms = protein_atoms.copy() if capture_fixed_source else None
     backbone = protein_atoms.select("backbone")
     other_atoms = atoms.select("not protein and not water")
     water_atoms = atoms.select("water")
@@ -851,6 +911,8 @@ def parse_PDB(
         Y_m = np.zeros([1], np.int32)
 
     output_dict = {}
+    if capture_fixed_source:
+        output_dict["source_protein_atoms"] = source_protein_atoms
     output_dict["X"] = torch.tensor(X, device=device, dtype=torch.float32)
     output_dict["mask"] = torch.tensor(mask, device=device, dtype=torch.int32)
     output_dict["Y"] = torch.tensor(Y, device=device, dtype=torch.float32)
