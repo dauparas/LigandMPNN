@@ -378,9 +378,11 @@ class Packer(nn.Module):
         h_V_combined = torch.cat([h_V, h_V_sc], -1)
         h_V = self.linear_down(h_V_combined)
 
+        mask_attend = gather_nodes(mask.unsqueeze(-1), E_idx).squeeze(-1)
+        mask_attend = mask.unsqueeze(-1) * mask_attend
         for layer in self.decoder_layers:
             h_EV = cat_neighbors_nodes(h_V, h_EF, E_idx)
-            h_V = layer(h_V, h_EV, mask)
+            h_V = layer(h_V, h_EV, mask, mask_attend)
 
         torsions = self.W_torsions(h_V)
         torsions = torsions.reshape(h_V.shape[0], h_V.shape[1], 4, self.num_mix, 3)
