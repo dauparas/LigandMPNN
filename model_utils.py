@@ -315,12 +315,9 @@ class ProteinMPNN(torch.nn.Module):
                 logits = self.W_out(h_V_t)  # [B,21]
                 log_probs = torch.nn.functional.log_softmax(logits, dim=-1)  # [B,21]
 
-                probs = torch.nn.functional.softmax(
-                    (logits + bias_t) / temperature, dim=-1
-                )  # [B,21]
-                probs_sample = probs[:, :20] / torch.sum(
-                    probs[:, :20], dim=-1, keepdim=True
-                )  # hard omit X #[B,20]
+                probs_sample = torch.nn.functional.softmax(
+                    (logits[:, :20] + bias_t[:, :20]) / temperature, dim=-1
+                )  # hard omit X before normalization [B,20]
                 S_t = torch.multinomial(probs_sample, 1)[:, 0]  # [B]
 
                 all_probs.scatter_(
@@ -443,12 +440,9 @@ class ProteinMPNN(torch.nn.Module):
                     ).float()  # [B,21]
                     total_logits += symmetry_weights[t] * logits
 
-                probs = torch.nn.functional.softmax(
-                    (total_logits + bias_t) / temperature, dim=-1
-                )  # [B,21]
-                probs_sample = probs[:, :20] / torch.sum(
-                    probs[:, :20], dim=-1, keepdim=True
-                )  # hard omit X #[B,20]
+                probs_sample = torch.nn.functional.softmax(
+                    (total_logits[:, :20] + bias_t[:, :20]) / temperature, dim=-1
+                )  # hard omit X before normalization [B,20]
                 S_t = torch.multinomial(probs_sample, 1)[:, 0]  # [B]
                 for t in t_list:
                     chain_mask_t = chain_mask[:, t]  # [B]
