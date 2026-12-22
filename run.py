@@ -408,6 +408,10 @@ def main(args) -> None:
                 + bias_AA_per_residue[None]
                 - 1e8 * omit_AA_per_residue[None]
             )
+            if any(remapped_symmetry_residues):
+                feature_dict["omit_mask"] = (
+                    omit_AA[None, None, :].bool() | omit_AA_per_residue[None].bool()
+                )
             feature_dict["symmetry_residues"] = remapped_symmetry_residues
             feature_dict["symmetry_weights"] = symmetry_weights
 

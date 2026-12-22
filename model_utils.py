@@ -213,6 +213,55 @@ class ProteinMPNN(torch.nn.Module):
         B, L = S_true.shape
         device = S_true.device
 
+        # Fixed members of a symmetry group anchor all designed members. Check
+        # contradictions before encoding or consuming sampling randomness.
+        symmetry_anchors = {}
+        groups = [tuple(group) for group in symmetry_list_of_lists if group]
+        if groups:
+            members = torch.tensor(list(itertools.chain.from_iterable(groups)), device=device)
+            group_ids = torch.tensor(
+                [i for i, group in enumerate(groups) for _ in group], device=device
+            ).expand(B, -1)
+            present = mask[:, members].bool()
+            designed = present & chain_mask[:, members].bool()
+            fixed = present & ~chain_mask[:, members].bool()
+            identities = S_true[:, members].long()
+            group_shape = (B, len(groups))
+            min_fixed = torch.full(group_shape, 21, device=device, dtype=torch.long)
+            max_fixed = torch.full(group_shape, -1, device=device, dtype=torch.long)
+            min_fixed.scatter_reduce_(
+                1, group_ids, identities.masked_fill(~fixed, 21), reduce="amin"
+            )
+            max_fixed.scatter_reduce_(
+                1, group_ids, identities.masked_fill(~fixed, -1), reduce="amax"
+            )
+            has_fixed = max_fixed >= 0
+            groups_with_fixed = has_fixed.any(dim=0).tolist()
+            if any(groups_with_fixed):
+                if (has_fixed & (min_fixed != max_fixed)).any():
+                    raise ValueError("Symmetry group contains conflicting fixed identities")
+                has_design = torch.zeros(group_shape, device=device, dtype=torch.long)
+                has_design.scatter_reduce_(1, group_ids, designed.long(), reduce="amax")
+                has_design = has_design.bool()
+                anchor = min_fixed.clamp(max=20)
+                if (has_fixed & has_design & (anchor >= 20)).any():
+                    raise ValueError("A designed symmetry group cannot use a fixed X anchor")
+                omit_mask = feature_dict.get("omit_mask")
+                if omit_mask is not None:
+                    member_anchor = anchor.gather(1, group_ids)
+                    anchor_omitted = omit_mask[:, members].bool().gather(
+                        2, member_anchor.unsqueeze(-1)
+                    ).squeeze(-1)
+                    if (designed & has_fixed.gather(1, group_ids) & anchor_omitted).any():
+                        raise ValueError("A fixed symmetry identity is omitted at a designed member")
+                has_fixed = has_fixed.repeat(B_decoder, 1)
+                has_design = has_design.repeat(B_decoder, 1)
+                anchor = anchor.repeat(B_decoder, 1)
+                symmetry_anchors = {
+                    group: (has_fixed[:, i], has_design[:, i], anchor[:, i])
+                    for i, group in enumerate(groups) if groups_with_fixed[i]
+                }
+
         h_V, h_E, E_idx = self.encode(feature_dict)
 
         chain_mask = mask * chain_mask  # update chain_M to include missing regions
@@ -452,13 +501,24 @@ class ProteinMPNN(torch.nn.Module):
                 S_t = torch.multinomial(probs_sample, 1)[:, 0]  # [B]
                 for t in t_list:
                     chain_mask_t = chain_mask[:, t]  # [B]
+                    if t == t_list[0] and tuple(t_list) in symmetry_anchors:
+                        has_fixed, has_design, anchor = symmetry_anchors[tuple(t_list)]
+                        S_t = torch.where(has_fixed, anchor, S_t)
+                        anchor_probs = torch.nn.functional.one_hot(
+                            anchor.clamp(max=19), num_classes=20
+                        ).to(probs_sample.dtype)
+                        probs_sample = torch.where(
+                            (has_fixed & has_design)[:, None], anchor_probs, probs_sample
+                        )
                     all_probs[:, t] = (
                         chain_mask_t[:, None] * probs_sample
                     ).float()  # [B,20]
                     S_true_t = S_true[:, t]  # [B]
-                    S_t = (S_t * chain_mask_t + S_true_t * (1.0 - chain_mask_t)).long()
-                    h_S[:, t] = self.W_s(S_t)
-                    S[:, t] = S_t
+                    S_member = (
+                        S_t * chain_mask_t + S_true_t * (1.0 - chain_mask_t)
+                    ).long()
+                    h_S[:, t] = self.W_s(S_member)
+                    S[:, t] = S_member
 
             output_dict = {
                 "S": S,
