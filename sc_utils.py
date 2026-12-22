@@ -1129,6 +1129,7 @@ class ProteinFeatures(nn.Module):
         )  # [B, L, 14, atom_context_num, num_rbf]
         XY_features = XY_features * X_m[:, :, :, None, None] * Y_m[:, :, None, :, None]
 
+        Y_t = torch.where(Y_m != 0, Y_t, torch.zeros_like(Y_t))
         Y_t_1hot = torch.nn.functional.one_hot(
             Y_t.long(), 120
         ).float()  # [B, L, atom_context_num, 120]
