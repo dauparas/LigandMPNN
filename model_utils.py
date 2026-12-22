@@ -377,6 +377,12 @@ class ProteinMPNN(torch.nn.Module):
                 permutation_matrix_reverse,
                 permutation_matrix_reverse,
             )
+            # Decode fully designed symmetry members at the same rank.
+            for group in symmetry_list_of_lists:
+                group_idx = torch.as_tensor(group, dtype=torch.long, device=device)
+                all_designed = (chain_mask[:, group_idx] > 0).all(dim=-1)
+                keep = (~all_designed).to(order_mask_backward.dtype)[:, None, None]
+                order_mask_backward[:, group_idx[:, None], group_idx[None, :]] *= keep
             mask_attend = torch.gather(order_mask_backward, 2, E_idx).unsqueeze(-1)
             mask_1D = mask.view([B, L, 1, 1])
             mask_bw = mask_1D * mask_attend
@@ -621,6 +627,12 @@ class ProteinMPNN(torch.nn.Module):
                 permutation_matrix_reverse,
                 permutation_matrix_reverse,
             )
+            # Decode fully designed symmetry members at the same rank.
+            for group in symmetry_list_of_lists:
+                group_idx = torch.as_tensor(group, dtype=torch.long, device=device)
+                all_designed = (chain_mask[:, group_idx] > 0).all(dim=-1)
+                keep = (~all_designed).to(order_mask_backward.dtype)[:, None, None]
+                order_mask_backward[:, group_idx[:, None], group_idx[None, :]] *= keep
             mask_attend = torch.gather(order_mask_backward, 2, E_idx).unsqueeze(-1)
             mask_1D = mask.view([B, L, 1, 1])
             mask_bw = mask_1D * mask_attend
