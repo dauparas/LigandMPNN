@@ -7,6 +7,14 @@ import numpy as np
 import torch
 
 
+def _order_by_priority(randn, priority):
+    random_order = torch.argsort(torch.abs(randn), dim=-1, stable=True)
+    categories = torch.broadcast_to(priority > 0, randn.shape)
+    categories = torch.gather(categories, -1, random_order)
+    category_order = torch.argsort(categories.int(), dim=-1, stable=True)
+    return torch.gather(random_order, -1, category_order)
+
+
 class ProteinMPNN(torch.nn.Module):
     def __init__(
         self,
@@ -216,9 +224,7 @@ class ProteinMPNN(torch.nn.Module):
         h_V, h_E, E_idx = self.encode(feature_dict)
 
         chain_mask = mask * chain_mask  # update chain_M to include missing regions
-        decoding_order = torch.argsort(
-            (chain_mask + 0.0001) * (torch.abs(randn))
-        )  # [numbers will be smaller for places where chain_M = 0.0 and higher for places where chain_M = 1.0]
+        decoding_order = _order_by_priority(randn, chain_mask)
         if len(symmetry_list_of_lists[0]) == 0 and len(symmetry_list_of_lists) == 1:
             E_idx = E_idx.repeat(B_decoder, 1, 1)
             permutation_matrix_reverse = torch.nn.functional.one_hot(
@@ -505,9 +511,7 @@ class ProteinMPNN(torch.nn.Module):
             else:
                 order_mask = torch.ones(chain_mask_enc.shape[1], device=device).float()
                 order_mask[idx] = 0.
-            decoding_order = torch.argsort(
-                (order_mask + 0.0001) * (torch.abs(randn))
-            )  # [numbers will be smaller for places where chain_M = 0.0 and higher for places where chain_M = 1.0]
+            decoding_order = _order_by_priority(randn, order_mask)
             E_idx = E_idx.repeat(B_decoder, 1, 1)
             permutation_matrix_reverse = torch.nn.functional.one_hot(
                 decoding_order, num_classes=L
@@ -580,9 +584,7 @@ class ProteinMPNN(torch.nn.Module):
         h_V, h_E, E_idx = self.encode(feature_dict)
 
         chain_mask = mask * chain_mask  # update chain_M to include missing regions
-        decoding_order = torch.argsort(
-            (chain_mask + 0.0001) * (torch.abs(randn))
-        )  # [numbers will be smaller for places where chain_M = 0.0 and higher for places where chain_M = 1.0]
+        decoding_order = _order_by_priority(randn, chain_mask)
         if len(symmetry_list_of_lists[0]) == 0 and len(symmetry_list_of_lists) == 1:
             E_idx = E_idx.repeat(B_decoder, 1, 1)
             permutation_matrix_reverse = torch.nn.functional.one_hot(
