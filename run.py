@@ -203,6 +203,7 @@ def main(args) -> None:
             chains=parse_these_chains_only_list,
             parse_all_atoms=parse_all_atoms_flag,
             parse_atoms_with_zero_occupancy=args.parse_atoms_with_zero_occupancy,
+            capture_fixed_source=bool(args.pack_side_chains and not args.repack_everything),
         )
         # make chain_letter + residue_idx + insertion_code mapping to integers
         R_idx_list = list(protein_dict["R_idx"].cpu().numpy())  # residue indices
@@ -635,6 +636,10 @@ def main(args) -> None:
                                 other_atoms=other_atoms,
                                 icodes=icodes,
                                 force_hetatm=args.force_hetatm,
+                                source_protein_atoms=(protein_dict["source_protein_atoms"]
+                                                      if not args.repack_everything else None),
+                                fixed_rows=(protein_dict["chain_mask"].cpu().numpy() == 0
+                                            if not args.repack_everything else None),
                             )
                     # -----
 
